@@ -261,9 +261,9 @@ volatile int			i_MOTOR_in_R	=		100;//-2		//内側モーター用パラメータ�
 #define		Cu_N_time			200	//Cu_N_time ms カーブを走行すると後半になる 
 
 volatile int			i_SPEED_DOWN_N=		300;//7		//角度によりi_TOPSPEEDを減速  カーブ後半 11 10
-volatile int			i_MOTOR_out_R_N=	200;//5		//外側モーター用パラメーター 後半	5	5
-volatile int			i_MOTOR_in_F_N=		400;//8		//内側モーター用パラメーター　後半	6	6
-volatile int			i_MOTOR_in_R_N=		200;//6		//内側モーター用パラメーター　後半	3	3
+volatile int			i_MOTOR_out_R_N=	300;//5		//外側モーター用パラメーター 後半	5	5
+volatile int			i_MOTOR_in_F_N=		500;//8		//内側モーター用パラメーター　後半	6	6
+volatile int			i_MOTOR_in_R_N=		300;//6		//内側モーター用パラメーター　後半	3	3
 
 #define		Cu_FREE_time  		15		//カーブ終了時の後輪フリーの時間(msec）
 
@@ -301,7 +301,7 @@ volatile int			i_MOTOR_in_R_N_saka=		200;//6		//内側モーター用パラメ�
 
 //-------------------------------------------------------------
 //クランク、ハーフ直後の設定値	カーブのパラメータ変更がクランク、ハーフに影響しないようにするため
-#define		    TOPSPEED_CH_Len		700		//クランク、ハーフ直後のこの距離未満は以下の設定値で走る　注意：カーブ前半のみ有効
+#define		    TOPSPEED_CH_Len		700		//クランク、ハーフ直後のこの距離未満はカーブ進入時のブレーキなし
 
 //クランク
 volatile int		  i_C_TOPSPEED	=		28;		//クランク(入)
@@ -310,7 +310,7 @@ volatile int		  i_C_TOPSPEED2	=		50;		//クランク(出)
 //-------------------------------------------------------------
 //ハーフ
 volatile int		  i_H_TOPSPEED	=		45;		//ハーフ（侵入）
-volatile int		  i_H_TOPSPEED2	=		42;		//ハーフ(斜め)
+volatile int		  i_H_TOPSPEED2	=		45;		//ハーフ(斜め)
 
 //**********************************************************************
 // setup
@@ -1056,9 +1056,9 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
 				    r = x;
 				    f = x;
 
-				    if(x < -10) x = -10;
-				    if(r < -20) r = -20;
-				    if(f < -20) f = -20;
+				    if(x < -20) x = -20;
+				    if(r < -40) r = -40;
+				    if(f < -30) f = -30;
 				
 				    motor_f( x, r );
             motor_r( f, r );	
@@ -1120,9 +1120,9 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
 				    r = x;
 				    f = x;	
 	
-				    if(x < -10) x = -10;
-				    if(r < -20) r = -20;
-				    if(f < -20) f = -20;
+				    if(x < -20) x = -20;
+				    if(r < -40) r = -40;
+				    if(f < -30) f = -30;
 				
 				    motor_f( r, x );
             motor_r( r, f );
@@ -1295,7 +1295,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
 			  motor_f( fmotor, fmotor );
         motor_r( rmotor, rmotor );
       } else {
-        motor_f( 50, 50 );
+        motor_f( 100, 100 );
         motor_r( 0, 0 );
       }
 
@@ -1580,10 +1580,10 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
       // 右クランク処理
       tsl1401_mode = 3;//左無視
 
-      set_angle = -5500;             // +で左 -で右にハンドルを切ります 1度あたり48
+      set_angle = -5900;             // +で左 -で右にハンドルを切ります 1度あたり48
       motor_st( pwm_kakudo );
 
-      motor_f( 60,  30 );
+      motor_f( 50,  30 );
       motor_r( 35, 15 );
 
       if((enc_total - enc_kizyun > 150)){// 曲げ終わりチェック
@@ -1603,15 +1603,15 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
         tsl1401_mode = 0;//通常
       //}
 
-      if(tsl1401_Wide != 0 && -20 < tsl1401_Center && tsl1401_Center < 20 ){
+      if(tsl1401_Wide != 0 && -30 < tsl1401_Center && tsl1401_Center < 30 ){
         motor_st( pwm_trace );
       }else{
-        set_angle = -5500;             // +で左 -で右にハンドルを切ります 1度あたり48
+        set_angle = -5700;             // +で左 -で右にハンドルを切ります 1度あたり48
         motor_st( pwm_kakudo );
       }
 
-      motor_r( 80, 80 );
-      motor_f( 80, 80 );
+      motor_f( 60, 30 );
+      motor_r( 35, 15 );
 
       if((enc_total - enc_kizyun > 50)){
         if(tsl1401_Wide != 0){
@@ -1659,10 +1659,10 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
       // 左クランク処理
       tsl1401_mode = 2;//右無視
 
-      set_angle = 5500;             // +で左 -で右にハンドルを切ります 1度あたり48
+      set_angle = 5900;             // +で左 -で右にハンドルを切ります 1度あたり48
       motor_st( pwm_kakudo );
 
-      motor_f( 30,  60 );
+      motor_f( 30,  50 );
       motor_r( 15, 35 );
 
       if((enc_total - enc_kizyun > 150)){// 曲げ終わりチェック
@@ -1682,16 +1682,16 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
         tsl1401_mode = 0;//通常
       //}
 
-      if(tsl1401_Wide != 0 && -20 < tsl1401_Center && tsl1401_Center < 20 ){
+      if(tsl1401_Wide != 0 && -30 < tsl1401_Center && tsl1401_Center < 30 ){
         motor_st( pwm_trace );
       }else{
-        set_angle = 5500;             // +で左 -で右にハンドルを切ります 1度あたり48
+        set_angle = 5700;             // +で左 -で右にハンドルを切ります 1度あたり48
         motor_st( pwm_kakudo );
       }
       
 
-      motor_r( 80, 80 );
-      motor_f( 80, 80 );
+      motor_f( 30, 60 );
+      motor_r( 15, 35 );
 
       if((enc_total - enc_kizyun > 50)){
         if(tsl1401_Wide != 0){
@@ -2061,12 +2061,16 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
       break;
 
     case 1003:
-      if( 1 < enc ) {
+      if( 1 <= enc ) {
         motor_st( pwm_trace );
       }else{
-        motor_st( 0 );
-      }
+      	motor_st( 0 );
+		    pattern = 1004;
+	    }
       break;
+	  case 1004:
+	 	  break;
+
 
     default:
       break;
@@ -2115,7 +2119,7 @@ unsigned char startbar_get( void )
 
   //if(tsl1401_Wide > 40)return 1;
 
-  if(70 < IR_R)return 1;
+  if(90 < IR_R)return 1;
   return 0;
   
 }
@@ -2923,7 +2927,8 @@ void binarization(int linestart, int linestop)
 	/* 黒は０　白は１にする */
 	tsl1401_White = 0;					/* 白の数を０にする */
 	
-  if((tsl1401_mode == 0) && (tsl1401_Min2 > 13500) && (tsl1401_WB_ave < tsl1401_Max2 )){
+  //if((tsl1401_mode == 0) && (tsl1401_Min2 > 13500) && (tsl1401_WB_ave < tsl1401_Max2 )){
+  if((tsl1401_mode == 0) && (tsl1401_WB_ave + 1000 < tsl1401_Min2 ) ){
     /* 白が一直線のとき */
       tsl1401_White = 127;
       for(i = linestart ; i <= linestop; i++) {
@@ -2931,7 +2936,8 @@ void binarization(int linestart, int linestop)
       }
 
 	//if((tsl1401_Max2 - tsl1401_Min2 > 5000) || (tsl1401_mode != 0)){ //最大と最小の差があるとき  
-  }else if(tsl1401_Max2 - tsl1401_Min2 > 4000){ //最大と最小の差があるとき  
+  //}else if((tsl1401_Max2 - tsl1401_Min2 > 4000) || (pattern == 10 || pattern == 11)){ //最大と最小の差があるとき  
+  }else if((tsl1401_Max2 - tsl1401_Min2 > 4000)){ //最大と最小の差があるとき  
     for(i = linestart ; i <= linestop; i++) {
 			if( ImageData[i] > tsl1401_Ave ){ //閾値以上
 				tsl1401_White++;			
@@ -3054,9 +3060,13 @@ void WhiteLineWide(int linestart, int linestop)
 
   tsl1401_Center = tsl1401_Center64 -64;	
 
-  if( 7 < tsl1401_Wide && tsl1401_Wide < 18){//ラインが見えている場合
-    tsl1401_WB_ave = tsl1401_Ave;//全白、前黒の閾値を更新
-  }		
+  if(tsl1401_WB_ave == 0){
+      tsl1401_WB_ave = tsl1401_Ave;//全白、前黒の閾値を更新
+  }else{
+    if( 7 < tsl1401_Wide && tsl1401_Wide < 20){//ラインが見えている場合
+      tsl1401_WB_ave = tsl1401_Ave;//全白、前黒の閾値を更新
+    }		
+  }
 }
 
 //**********************************************************************
