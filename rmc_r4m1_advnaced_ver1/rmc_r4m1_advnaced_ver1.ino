@@ -1499,8 +1499,8 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
 
       if( (enc >= i_C_TOPSPEED) ) {          // エンコーダによりスピード制御 
           
-			  fmotor = (i_C_TOPSPEED-enc)*10;
-			  rmotor = (i_C_TOPSPEED-enc)*10;
+			  fmotor = (i_C_TOPSPEED-enc)*20;
+			  rmotor = (i_C_TOPSPEED-enc)*20;
 			 
         motor_mode_f( BRAKE, BRAKE );
 			  motor_mode_r( BRAKE, BRAKE );
@@ -1530,8 +1530,8 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
 
       if( (enc >= i_C_TOPSPEED) ) {          // エンコーダによりスピード制御 
           
-			  fmotor = (i_C_TOPSPEED-enc)*10;
-			  rmotor = (i_C_TOPSPEED-enc)*10;
+			  fmotor = (i_C_TOPSPEED-enc)*20;
+			  rmotor = (i_C_TOPSPEED-enc)*20;
 			 
         motor_mode_f( BRAKE, BRAKE );
 			  motor_mode_r( BRAKE, BRAKE );
