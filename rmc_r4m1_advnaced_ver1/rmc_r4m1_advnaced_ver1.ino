@@ -64,11 +64,15 @@ const char *C_TIME = __TIME__;          //                         コンパイ�
 #define 	TSL1401_LineStartNonL 	68		/* カメラで見る範囲(左無視) */
 #define 	TSL1401_LineStopNonL  	87
 
+#define 	TSL1401_TARGET        6000  //明るさの最大値の目標値
+
 
 //======================================
 // プロトタイプ宣言
 //======================================
 void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args);
+void GPTCallback(timer_callback_args_t __attribute((unused)) * p_args);
+void GPT3Callback(timer_callback_args_t __attribute((unused)) * p_args);
 unsigned char sensor_inp( void );
 unsigned char center_inp( void );
 unsigned char startbar_get( void );
@@ -97,6 +101,7 @@ unsigned long convertBCD_CharToLong( unsigned char hex );
 void set_microSD_dateTime( uint16_t* date, uint16_t* time );
 
 void tsl1401(void);
+void expose( void );
 void ImageCapture(int,int);
 void binarization(int,int);
 void WhiteLineWide(int,int);
@@ -105,6 +110,8 @@ void WhiteLineWide(int,int);
 // グローバル変数の宣言
 //======================================
 FspTimer fsp_timer;                     // 割り込み関係
+FspTimer gpt_timer;
+FspTimer gpt3_timer;
 mcr_ad ad;                              // A/D変換用
 mcr_sp sp;                              // 圧電スピーカー用
 mcr_sw sw4,sw3,sw2,sw1, sw0;            // スイッチSW4～SW0用
@@ -149,24 +156,31 @@ volatile int IR_L,IR_R,IR_sa; //赤外線センサー
 volatile int IR_max[2] = {0};
 volatile int IR_min[2] = {99999,99999};
 volatile int IR_saka_flag = 0;
+volatile int IR_calib_flag = 0;
 
-//TSL1401
+//TSL1401割り込み処理用
 volatile int ImageData[130];			      // カメラの値			
 volatile int BinarizationData[130];	    // ２値化	
-			
 volatile int tsl1401_Max = 0,tsl1401_Max2 = 0,tsl1401_Min,tsl1401_Min2,tsl1401_Ave;	//カメラ読み取り最大値、最小値、平均値
 volatile int tsl1401_WB_ave = 0;
 volatile unsigned int 	tsl1401_Rsensor;				/* ラインの右端 */
 volatile unsigned int 	tsl1401_Lsensor;				/* ラインの左端 */
 volatile unsigned int 	tsl1401_Wide = 0;				/* ラインの幅 */
-volatile unsigned int 	tsl1401_Wide_old = 0;				/* ラインの幅 */
 volatile int		        tsl1401_Center = 0;				/* ラインの重心 */
-volatile int		        tsl1401_Center_old = 0;				/* ラインの重心 */
 volatile int		        tsl1401_Center_lasttime = 64;		/* 前回のラインの重心 */
 volatile int		        tsl1401_Center64 = 0;				/* ラインの重心 */
 volatile int            tsl1401_White;					/* 白の数	*/
-volatile int		        tsl1401_mode;				/* 0 = 通常 1 = 坂 2 = 右無視 3 = 左無視	*/
 volatile int		        i_Center_offset = 0;
+volatile int		        tsl1401_EXtime = 2000;//us単位　初期値
+
+//カメラ 走行制御時に使用する用
+volatile int		        camera_mode;				/* 0 = 通常 1 = 坂 2 = 右無視 3 = 左無視	*/
+volatile int            camera_Max,camera_Min,camera_Ave;//明るさの最大値、最小値、平均値
+volatile unsigned int 	Wide = 0;				/* ラインの幅 */
+volatile unsigned int 	Wide_old = 0;				/* ラインの幅 */
+volatile int		        Center = 0;				/* ラインの重心 */
+
+
 
 // 内輪差値計算用　各マイコンカーに合わせて再計算して下さい
 const int revolution_difference[] = {   // 角度から内輪、外輪回転差計算
@@ -193,8 +207,8 @@ int log_read;                           // 構造体からの読み込み位置
 typedef struct {
     uint16_t time;                      // 時間
     uint16_t ptn;                       // パターン
-    int16_t tsl1401_Center;             // カメラセンター値
-    int16_t tsl1401_Wide;               // カメラ ライン幅値
+    int16_t Center;             // カメラセンター値
+    int16_t Wide;               // カメラ ライン幅値
     int16_t angle;                      // 角度
     int16_t encoder;                    // エンコーダ
     char lf;                            // モータ左前
@@ -205,11 +219,12 @@ typedef struct {
     int16_t saka_ad;                    // 坂AD
     int16_t IR_sa;                      // 赤外線センサー
     int16_t IR_saka_flag;               // 赤外線使用有無
-    int16_t tsl1401_mode;               // カメラモード
-    int16_t tsl1401_Max2;               // カメラ最大値
-    int16_t tsl1401_Min2;               // カメラ最小値
-    int16_t tsl1401_Ave;                // カメラ平均値
+    int16_t camera_mode;               // カメラモード
+    int16_t camera_Max;               // カメラ最大値
+    int16_t camera_Min;               // カメラ最小値
+    int16_t camera_Ave;                // カメラ平均値
     int16_t tsl1401_WB_ave;             // カメラ全白、前黒の閾値
+    int16_t tsl1401_EXtime;           //カメラ露光時間
     int16_t vbat;                       // バッテリー電圧
 } log_t;
 log_t log_buff[LOG_MAX];                // ログ保存用構造体
@@ -234,7 +249,7 @@ volatile float vbat;                    // 電圧
 //--------------------------------------------------------------------------------------
 //パラメータ
 /* 最大走行時間 (0.01秒)  1200 = 12s   */
-#define 	MAXTIME 			1450 //1100	 
+#define 	MAXTIME 			1650 //1100	 
 
 volatile uint16_t df_debug = 0;             // デバッグモード
 
@@ -249,7 +264,7 @@ volatile int  		i_Center_offset_MAX = 2;		/*カーブ時カメラセンターを
 volatile int  		i_Center_offset_Angle = 1000;	/*この値につき１ＩＮ側に寄せる	正：OUT　負：IN		*/
 
 
-volatile int		    i_TOPSPEED	=		54;		//直線
+volatile int		    i_TOPSPEED	=		50;		//直線
 
 #define		MOTOR_OUT_BASE			100		//カーブ用　外側モーター用パラメーター
 
@@ -282,6 +297,7 @@ volatile int saka_max = 1; //認識できる坂の数
 #define 	Saka_Encoder1  	800	//上り坂
 #define 	Saka_Encoder2  	800	//坂頂上付近
 #define 	Saka_Encoder3  	3000//坂上
+#define 	Saka_Encoder3_2 3000//坂上(2回目)
 #define		Saka_Encoder4  	1200//下り坂
 
 volatile int		    i_TOPSPEED_saka	  =		30;		//上り坂
@@ -306,7 +322,7 @@ volatile int			i_MOTOR_in_R_N_saka=		200;//6		//内側モーター用パラメ�
 #define		    TOPSPEED_CH_Len		700		//クランク、ハーフ直後のこの距離未満はカーブ進入時のブレーキなし
 
 //クランク
-volatile int		  i_C_TOPSPEED	=		28;		//クランク(入)
+volatile int		  i_C_TOPSPEED	=		32;		//クランク(入) 28
 volatile int		  i_C_TOPSPEED2	=		50;		//クランク(出)
 
 //-------------------------------------------------------------
@@ -404,7 +420,31 @@ void setup() {
   // AGT 1msごとの割り込み処理の設定 PCLKB=24MHz ∴TIMER_SOURCE_DIV_1(1分周)なら、1/(24e6*1) * 24000 = 1ms  設定は１小さい値である23999を設定する
   fsp_timer.begin(TIMER_MODE_PERIODIC, AGT_TIMER, 1, 23999, 1, (timer_source_div_t)TIMER_SOURCE_DIV_1, AGTCallback);
   IRQManager::getInstance().addPeripheral(IRQ_AGT, (void*)fsp_timer.get_cfg());
+  fsp_timer.setup_overflow_irq(12);// 割り込み優先度を12に設定
   fsp_timer.open();
+
+  // GPTタイマー設定 カメラ処理用 1kHz = 1ms周期
+  gpt_timer.begin(TIMER_MODE_PERIODIC,GPT_TIMER,
+        1,          // 使用するGPTチャンネル
+        1000.0f,    // 周波数 1000Hz
+        50.0f,      // デューティ比
+        GPTCallback
+  );
+  gpt_timer.setup_overflow_irq(4);// 割り込み優先度を4に設定
+  gpt_timer.open();
+  gpt_timer.start();
+
+  gpt3_timer.begin(TIMER_MODE_PERIODIC,GPT_TIMER,
+    3,              // GPT3
+    1000.0f,        // 1000Hz = 1ms周期
+    0.0f,           // デューティ比（割り込み用途なので0）
+    GPT3Callback
+  );
+  gpt3_timer.setup_overflow_irq(3);// 割り込み優先度を3に設定
+  gpt3_timer.open();
+  gpt3_timer.start();
+
+
 
   Serial.begin( 9600 );                 // シリアル通信を使用
 #ifdef DEBUG_PRINT
@@ -479,6 +519,7 @@ void setup() {
     f_setup_end = 1;                      // setup完了
   }
 
+  //df_debug = 1; //モータ出力停止時に有効化する
 }
 
 //**********************************************************************
@@ -613,7 +654,7 @@ void loop() {
 
       case 992:
         // 最初に書き込む内容
-        microSD.println( "ms,pattern,center,wide,angle,m_sv,m_lf,m_rf,m_lr,m_rr,enc,saka_ad,IR_sa,IR_saka_flag,mode,Max2,Min2,tsl1401_Ave,tsl1401_WB_ave,vbat" );
+        microSD.println( "ms,pattern,center,wide,angle,m_sv,m_lf,m_rf,m_lr,m_rr,enc,saka_ad,IR_sa,IR_saka_flag,mode,Max,Min,Ave,tsl1401_WB_ave,tsl1401_EXtime" );
         log_st = LOG_INIT_END;
         log_pattern = 993;
         break;
@@ -632,9 +673,9 @@ void loop() {
           microSD.print( "," );
           microSD.print( log_buff[log_read].ptn );
           microSD.print( "," );
-          microSD.print( log_buff[log_read].tsl1401_Center );
+          microSD.print( log_buff[log_read].Center );
           microSD.print( "," );
-          microSD.print( log_buff[log_read].tsl1401_Wide );
+          microSD.print( log_buff[log_read].Wide );
           microSD.print( "," );
           microSD.print( log_buff[log_read].angle );
           microSD.print( "," );
@@ -656,17 +697,17 @@ void loop() {
           microSD.print( "," );
           microSD.print( (int)log_buff[log_read].IR_saka_flag );
           microSD.print( "," );
-          microSD.print( (int)log_buff[log_read].tsl1401_mode );
+          microSD.print( (int)log_buff[log_read].camera_mode );
           microSD.print( "," );
-          microSD.print( (int)log_buff[log_read].tsl1401_Max2 );
+          microSD.print( (int)log_buff[log_read].camera_Max );
           microSD.print( "," );
-          microSD.print( (int)log_buff[log_read].tsl1401_Min2 );
+          microSD.print( (int)log_buff[log_read].camera_Min );
           microSD.print( "," );
-          microSD.print( (int)log_buff[log_read].tsl1401_Ave );
+          microSD.print( (int)log_buff[log_read].camera_Ave );
           microSD.print( "," );
           microSD.print( (int)log_buff[log_read].tsl1401_WB_ave );
           microSD.print( "," );
-          microSD.print( (int)log_buff[log_read].vbat );
+          microSD.print( (int)log_buff[log_read].tsl1401_EXtime );
           microSD.println( "" );
 
           log_read++;
@@ -691,25 +732,13 @@ void loop() {
 }
 
 ///*****************************************************************
-// 1msごとの割り込み処理（サンプルプログラムの実測で30usで終了）
+// 1msごとの割り込み処理（カメラ割り込みより優先度　高い）
 ///*****************************************************************
-void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
-{
+void GPT3Callback(timer_callback_args_t __attribute((unused)) * p_args){
   static int enc_buff = 0;              // １回前のエンコーダ値
   static int i_Timer10 = 0;
   static int si_Encoder1_buf[10] = {0}; 
-  int i,x,r,f;
-  unsigned char b;
-  static int IR_calib_flag = 0;
-  static int IR_L_tmp,IR_R_tmp;
-
-  ang_old = ang;//前回値の保存
-  ang  = getServoAngle();
-  saka = getSakaAngle();
-  vbat = AD_018 * 5.00 / (16383/3);    // 16383:5.00V = AD_018 : 1/3*VBAT
-
-  IR_L_tmp = AD_001;
-  IR_R_tmp = AD_000;
+  int i;
 
   cnt_start++;
   cnt1++;
@@ -719,10 +748,6 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
     ul_cnt_straight_time_1ms++;
 	  ul_cnt_curve_time_1ms++;
   }
-  //cnt_lcd++;
-  //f_lcd = 1;
-
-  sp.sp1msProcess();                    // 圧電スピーカー処理
 
   if( f_setup_end == 0 ) {              // セットアップ実行中はここで終わり
     return;
@@ -747,29 +772,135 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
   if(i_Timer10 >= 10)i_Timer10 = 0;
   //エンコーダ関連　ここまで
 
+}
 
-  tsl1401(); 
-  if(pattern == 0){
-    if(tsl1401_Wide == 0){
+///*****************************************************************
+// 1msごとの割り込み処理（サンプルプログラムの実測で30usで終了）（カメラ割り込みより優先度　低い）
+///*****************************************************************
+void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
+{
+  //static int enc_buff = 0;              // １回前のエンコーダ値
+  static int i_Timer10 = 0;
+  //static int si_Encoder1_buf[10] = {0}; 
+  int i,x,r,f;
+  unsigned char b;
+  static int IR_L_tmp,IR_R_tmp;
+
+  ang_old = ang;//前回値の保存
+  ang  = getServoAngle();
+  saka = getSakaAngle();
+  vbat = AD_018 * 5.00 / (16383/3);    // 16383:5.00V = AD_018 : 1/3*VBAT
+
+  IR_L_tmp = AD_001;
+  IR_R_tmp = AD_000;
+
+ /* 
+  cnt_start++;
+  cnt1++;
+  if( pattern >= 10 && pattern <= 1000 ) {
+    cnt_check_sen++;
+    cnt_check_enc++;
+    ul_cnt_straight_time_1ms++;
+	  ul_cnt_curve_time_1ms++;
+  }
+ */ 
+  //cnt_lcd++;
+  //f_lcd = 1;
+
+  sp.sp1msProcess();                    // 圧電スピーカー処理
+
+  if( f_setup_end == 0 ) {              // セットアップ実行中はここで終わり
+    return;
+  }
+
+/*
+  // エンコーダ制御　ここから
+  i = INT_GPT0_CNT;
+  si_Encoder1_buf[i_Timer10]  = (i - enc_buff)/2;
+  enc_total += si_Encoder1_buf[i_Timer10];
+  if(enc_total < 0)enc_total = 0;
+  if((i - enc_buff)%2 == 0){
+    enc_buff = i;
+  }else{
+    enc_buff = i - 1;
+  }
+ 
+  i = 0;
+	for(int k = 0; k < 10; k++)i += si_Encoder1_buf[k];
+	enc = i;
+
+  i_Timer10++;
+  if(i_Timer10 >= 10)i_Timer10 = 0;
+  //エンコーダ関連　ここまで
+*/
+
+
+  //走行側で使用するカメラ値の取得　※この割り込み処理中にカメラ値が更新される可能性があるため、現時点の値を保存し使用する
+  if((TSL1401_TARGET - 2000) < tsl1401_Min2){//明るさの最小値が 目標値-2000 より小さいときは異常なので更新しない
+
+    Wide_old = Wide;
+
+    Center = tsl1401_Center;
+    Wide = tsl1401_Wide;
+    camera_Max = tsl1401_Max2;
+    camera_Min = tsl1401_Min2;
+    camera_Ave = tsl1401_Ave;
+  }
+  //走行側で使用するカメラ値の取得 ここまで
+
+
+  if(pattern == 0){//走行開始前はフルカラーLEDで白線のセンター位置をわかるようにする
+    if(Wide == 0){
       led_out(0x00);
-    }else if(tsl1401_Wide > 50){
+    }else if(Wide > 50){
       led_out(0x07);
 
-    }else if(tsl1401_Center < -12){
+    }else if(Center < -12){
       led_out(0x01);
-    }else if(tsl1401_Center < -4){
+    }else if(Center < -4){
       led_out(0x03);
 
-    }else if(tsl1401_Center < 4){
+    }else if(Center < 4){
       led_out(0x02);
 
-    }else if(tsl1401_Center < 12){
+    }else if(Center < 12){
       led_out(0x06);
     }else{
       led_out(0x04);
     }
   }
-  //return;
+
+#ifdef DEBUG_PRINT
+  static int print_cnt = 0;
+  print_cnt++;
+
+  if(print_cnt >= 100 ){//100msに1回printfする
+    for(int i = TSL1401_LineStart; i <=TSL1401_LineStop; i+=1)Serial.print(BinarizationData[i]);
+/*
+    for(int i = TSL1401_LineStart; i <=TSL1401_LineStop; i+=1){
+      Serial.print(ImageData[i]);
+      Serial.print(",");
+    }
+*/
+    //Serial.print(" Max2 = ");Serial.print(tsl1401_Max2);
+    //Serial.print(" Min2 = ");Serial.print(tsl1401_Min2);
+    //Serial.print(" Center = ");Serial.print(tsl1401_Center64);
+    //Serial.print(" Wide = ");Serial.print(tsl1401_Wide);
+    Serial.print(" Max = ");Serial.print(camera_Max);
+    Serial.print(" Min = ");Serial.print(camera_Min);
+    Serial.print(" Center = ");Serial.print(Center);
+    Serial.print(" Wide = ");Serial.print(Wide);
+    //Serial.print(" Lsensor = ");Serial.print(tsl1401_Lsensor);
+    //Serial.print(" Rsensor = ");Serial.print(tsl1401_Rsensor);
+    Serial.print(" mode = ");Serial.print(camera_mode);
+    Serial.print(" WB_ave= ");Serial.print(tsl1401_WB_ave);
+    Serial.print(" EXtime= ");Serial.print(tsl1401_EXtime);
+    Serial.println("");
+    print_cnt = 0;
+  }
+  return;
+#endif
+  
 
   servoControl();                       // ステアリングモータ制御（中心線トレース）実測で0.84usで実行
   servoControl_IR();                    // ステアリングモータ制御（中心線トレース）赤外線センサー用
@@ -858,12 +989,12 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
     case 0:
     case 5: //5msに１回ログ保存する
  */ 
-  if(cnt_start%3 == 0){
+  if(cnt_start%3 == 0){//3msに１回ログ保存する
       if( log_st == LOG_WRITE) {
         log_buff[log_write].time    = cnt_start;
         log_buff[log_write].ptn     = pattern;
-        log_buff[log_write].tsl1401_Center = tsl1401_Center;
-        log_buff[log_write].tsl1401_Wide = tsl1401_Wide;
+        log_buff[log_write].Center = Center;
+        log_buff[log_write].Wide = Wide;
         log_buff[log_write].angle   = ang;
 
         log_buff[log_write].lf      = log_raw.lf;
@@ -876,13 +1007,16 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
         log_buff[log_write].saka_ad = saka;
         log_buff[log_write].IR_sa = IR_sa;
         log_buff[log_write].IR_saka_flag = IR_saka_flag;
-        log_buff[log_write].tsl1401_mode = tsl1401_mode;
-        log_buff[log_write].tsl1401_Max2 = tsl1401_Max2;
-        log_buff[log_write].tsl1401_Min2 = tsl1401_Min2;
-        log_buff[log_write].tsl1401_Ave = tsl1401_Ave;
-        log_buff[log_write].tsl1401_WB_ave = tsl1401_WB_ave;
 
-        log_buff[log_write].vbat = (int)(vbat*100);
+        log_buff[log_write].camera_mode = camera_mode;
+        log_buff[log_write].camera_Max = camera_Max;
+        log_buff[log_write].camera_Min = camera_Min;
+        log_buff[log_write].camera_Ave = camera_Ave;
+
+        log_buff[log_write].tsl1401_WB_ave = tsl1401_WB_ave;
+        log_buff[log_write].tsl1401_EXtime = tsl1401_EXtime;
+
+        //log_buff[log_write].vbat = (int)(vbat*100);
       
         log_write++;
         if( log_write >= LOG_MAX ) {
@@ -897,13 +1031,13 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
  
  #ifndef DEBUG_PRINT
   if( pattern >= 10 && pattern <= 1000 ) {
-    if( df_debug == 0 ) {
+    //if( df_debug == 0 ) {
       if(cnt_start >=  MAXTIME * 10LL){//走行時間終了
         pattern = 1001;
       }
-      
+    if( df_debug == 0 ) {  
       // 脱輪時の停止処理（カメラ）
-      if( (IR_saka_flag == 0) && (tsl1401_Wide  == 0 || check_crossline() == 1) ) {
+      if( (IR_saka_flag == 0) && (Wide  == 0 || check_crossline() == 1) ) {
         if( cnt_check_sen >= 300 ) {
           pattern = 1001;
         }
@@ -989,19 +1123,20 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
         log_st = LOG_WRITE;             // ログ保存開始
         i_Center_offset = 0;
         pattern = 10;
+        pattern = 11;
       }
       break;
 
     case 10://スタート直後
 
       if(enc_total < 200){
-        tsl1401_mode = 1;//視野を狭くする
+        camera_mode = 1;//視野を狭くする
 
         set_angle = 0;             // +で左 -で右にハンドルを切ります 1度あたり48
         motor_st( pwm_kakudo );
 
       }else{
-        tsl1401_mode = 0;//通常
+        camera_mode = 0;//通常
         motor_st( pwm_trace /2 );
       }
       
@@ -1014,7 +1149,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
       }
 
       if(700 < enc_total){
-          tsl1401_mode = 0;//通常
+          camera_mode = 0;//通常
           pattern = 11;
           ul_cnt_curve_time_1ms = 0;
       }
@@ -1026,7 +1161,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
 
       if(ang < -400){//右カーブ
 
-        if(tsl1401_mode != 1){
+        if(camera_mode != 1){
           i_Center_offset = (ang+400) / i_Center_offset_Angle ;//カーブで寄せる
           if(i_Center_offset > i_Center_offset_MAX )i_Center_offset = i_Center_offset_MAX;
           if(i_Center_offset < -i_Center_offset_MAX )i_Center_offset = -i_Center_offset_MAX;
@@ -1090,7 +1225,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
 
       }else if(400 < ang){//左カーブ
 
-        if(tsl1401_mode != 1){//坂中でなければ
+        if(camera_mode != 1){//坂中でなければ
           i_Center_offset = (ang-400) / i_Center_offset_Angle ;//カーブで寄せる
           if(i_Center_offset > i_Center_offset_MAX )i_Center_offset = i_Center_offset_MAX;
           if(i_Center_offset < -i_Center_offset_MAX )i_Center_offset = -i_Center_offset_MAX;
@@ -1164,10 +1299,10 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
         }
 
         if(ul_cnt_straight_time_1ms <= Cu_FREE_time && (enc_total - enc_kizyun > 700)){//カーブ終わりから一定時間内　＆＆　クランク、ハーフからの復帰直後ではない
-          if(tsl1401_Center < -10) {//車体左寄り
+          if(Center < -10) {//車体左寄り
 					  motor_f(95 , 100 );
 				
-				  }else if(tsl1401_Center > 10) {//車体右寄り
+				  }else if(Center > 10) {//車体右寄り
 					  motor_f(100 , 95 );
 					
 				  }else{
@@ -1179,11 +1314,11 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
           motor_f( 0, 0 );
           motor_r( 0, 0 );
         
-        }else if(tsl1401_Center < -10) {//車体左寄り
+        }else if(Center < -10) {//車体左寄り
 				
 				  motor_f(95 , 100 );
 				  motor_r(100 , 100 );
-			  }else if(tsl1401_Center > 10) {//車体右寄り
+			  }else if(Center > 10) {//車体右寄り
 				
 				  motor_f(100 , 95 );
 				  motor_r(100 , 100 );
@@ -1236,7 +1371,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
             saka_cnt++;
             enc_kizyun = enc_total;         // ここを基準とする
             IR_saka_flag = 0;
-            tsl1401_mode = 1;
+            camera_mode = 1;
             pattern = 101;
             break;
           }
@@ -1254,7 +1389,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
         motor_st( pwm_trace );//カメラでトレース
 
         if(-1500 < ang && ang < 1500){//ハンドルがまっすぐ
-          if(-10 < tsl1401_Center && tsl1401_Center < 10){//カメラがラインをとらえている
+          if(-10 < Center && Center < 10){//カメラがラインをとらえている
             if(-5 < IR_sa && IR_sa < 5){//赤外線がラインをとらえている
               IR_saka_flag = 1;//赤外線トレースに変更する
             }
@@ -1445,9 +1580,16 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
         }
       }
 
-      if( enc_total - enc_kizyun >= Saka_Encoder3 ) {  // m進んだら
-        enc_kizyun = enc_total;         // ここを基準とする
-        pattern = 104;
+      if(saka_cnt == 2){//坂２回目は距離を変更する
+        if( enc_total - enc_kizyun >= Saka_Encoder3_2 ) {  // m進んだら
+          enc_kizyun = enc_total;         // ここを基準とする
+          pattern = 104;
+        }
+      }else{
+        if( enc_total - enc_kizyun >= Saka_Encoder3 ) {  // m進んだら
+          enc_kizyun = enc_total;         // ここを基準とする
+          pattern = 104;
+        }
       }
       break;
 
@@ -1461,7 +1603,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
         motor_st( pwm_trace_IR );//赤外線でトレース
 
         if(-1500 < ang && ang < 1500){//ハンドルがまっすぐ
-          if(-10 < tsl1401_Center && tsl1401_Center < 10){//カメラがラインをとらえている
+          if(-10 < Center && Center < 10){//カメラがラインをとらえている
             if(-5 < IR_sa && IR_sa < 5){//赤外線がラインをとらえている
               IR_saka_flag = 0;//カメラトレースに変更する
             }
@@ -1481,7 +1623,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
         enc_kizyun = enc_total;         // ここを基準とする
         IR_saka_flag = 0;//カメラトレースに変更する
         pattern = 11;
-        tsl1401_mode = 0;
+        camera_mode = 0;
         led_out( 0x0 );
       }
       break;
@@ -1490,7 +1632,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
       led_out( 0x1 );
 
       // クロスライン通過処理
-      if(tsl1401_Wide > 20 || tsl1401_Center < -20 || tsl1401_Center > 20 ){//クロスラインが見えているとき
+      if(Wide > 20 || Center < -20 || Center > 20 ){//クロスラインが見えているとき
 			  set_angle = 0;             // +で左 -で右にハンドルを切ります 1度あたり48
         motor_st( pwm_kakudo );
 		  }else{
@@ -1580,17 +1722,17 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
 
     case 31:
       // 右クランク処理
-      tsl1401_mode = 3;//左無視
+      camera_mode = 3;//左無視
 
-      set_angle = -5900;             // +で左 -で右にハンドルを切ります 1度あたり48
+      set_angle = -6200;             // +で左 -で右にハンドルを切ります 1度あたり48
       motor_st( pwm_kakudo );
 
-      motor_f( 50,  30 );
-      motor_r( 35, 15 );
+      motor_f( 20,  10 );
+      motor_r( 15, 5 );
 
       if((enc_total - enc_kizyun > 150)){// 曲げ終わりチェック
-        if(tsl1401_Wide != 0){
-          if(5 < tsl1401_Center && tsl1401_Center < 15 && (tsl1401_Wide != 0 && tsl1401_Wide < 12)  ){
+        if(Wide != 0){
+          if(8 < Center && Center < 15 && (Wide != 0 && Wide < 16)  ){
             cnt1 = 0;
             enc_kizyun = enc_total;         // ここを基準とする
             pattern = 32;
@@ -1602,27 +1744,33 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
     case 32:
       // 少し時間が経つまで待つ
       //if((enc_total - enc_kizyun > 50)){
-        tsl1401_mode = 0;//通常
+        camera_mode = 0;//通常
       //}
 
-      if(tsl1401_Wide != 0 && -30 < tsl1401_Center && tsl1401_Center < 30 ){
+      if(Wide != 0 && -30 < Center && Center < 30 ){
         motor_st( pwm_trace );
+
+        motor_f( 50, 20 );
+        motor_r( 25, 5 );
+
       }else{
-        set_angle = -5700;             // +で左 -で右にハンドルを切ります 1度あたり48
+        set_angle = -6200;             // +で左 -で右にハンドルを切ります 1度あたり48
         motor_st( pwm_kakudo );
+
+        motor_f( 20,  10 );
+        motor_r( 15, 5 );
       }
 
-      motor_f( 60, 30 );
-      motor_r( 35, 15 );
+      
 
       if((enc_total - enc_kizyun > 50)){
-        if(tsl1401_Wide != 0){
-          if( -15 < tsl1401_Center && tsl1401_Center < 15  ){
+        if(Wide != 0){
+          if( -15 < Center && Center < 15  ){
             
             cnt1 = 0;
             enc_kizyun = enc_total;         // ここを基準とする
             pattern = 33;
-            tsl1401_mode = 0;//通常
+            camera_mode = 0;//通常
           }
         }
       }
@@ -1644,7 +1792,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
 		  }
 
       if((enc_total - enc_kizyun > 100)){
-        if(tsl1401_Wide != 0){
+        if(Wide != 0){
           if( -1000 < ang && ang < 1000  ){
             
             cnt1 = 0;
@@ -1659,17 +1807,17 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
 
     case 41:
       // 左クランク処理
-      tsl1401_mode = 2;//右無視
+      camera_mode = 2;//右無視
 
-      set_angle = 5900;             // +で左 -で右にハンドルを切ります 1度あたり48
+      set_angle = 6200;             // +で左 -で右にハンドルを切ります 1度あたり48
       motor_st( pwm_kakudo );
 
-      motor_f( 30,  50 );
-      motor_r( 15, 35 );
+      motor_f( 10,  20 );
+      motor_r(  5, 15 );
 
       if((enc_total - enc_kizyun > 150)){// 曲げ終わりチェック
-        if(tsl1401_Wide != 0){
-          if(-15 < tsl1401_Center && tsl1401_Center < -5 && (tsl1401_Wide != 0 && tsl1401_Wide < 12)  ){
+        if(Wide != 0){
+          if(-15 < Center && Center < -8 && (Wide != 0 && Wide < 16)  ){
             cnt1 = 0;
             enc_kizyun = enc_total;         // ここを基準とする
             pattern = 42;
@@ -1681,28 +1829,30 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
     case 42:
       // 少し時間が経つまで待つ
       //if((enc_total - enc_kizyun > 50)){
-        tsl1401_mode = 0;//通常
+        camera_mode = 0;//通常
       //}
 
-      if(tsl1401_Wide != 0 && -30 < tsl1401_Center && tsl1401_Center < 30 ){
+      if(Wide != 0 && -30 < Center && Center < 30 ){
         motor_st( pwm_trace );
-      }else{
-        set_angle = 5700;             // +で左 -で右にハンドルを切ります 1度あたり48
-        motor_st( pwm_kakudo );
-      }
-      
 
-      motor_f( 30, 60 );
-      motor_r( 15, 35 );
+        motor_f( 20, 50 );
+        motor_r(  5, 25 );
+      }else{
+        set_angle = 6200;             // +で左 -で右にハンドルを切ります 1度あたり48
+        motor_st( pwm_kakudo );
+
+        motor_f( 10,  20 );
+        motor_r(  5, 15 );
+      }
 
       if((enc_total - enc_kizyun > 50)){
-        if(tsl1401_Wide != 0){
-          if( -15 < tsl1401_Center && tsl1401_Center < 15  ){
+        if(Wide != 0){
+          if( -15 < Center && Center < 15  ){
             
             cnt1 = 0;
             enc_kizyun = enc_total;         // ここを基準とする
             pattern = 43;
-            tsl1401_mode = 0;//通常
+            camera_mode = 0;//通常
           }
         }
       }
@@ -1723,7 +1873,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
 		  }
 
       if((enc_total - enc_kizyun > 100)){
-        if(tsl1401_Wide != 0){
+        if(Wide != 0){
           if( -1000 < ang && ang < 1000  ){
             
             cnt1 = 0;
@@ -1783,7 +1933,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
         motor_r( 100, 100 );
       }
       
-      if(((tsl1401_Wide == 0 && tsl1401_Wide_old == 0 ) || check_crossline() == 1 ) && (enc_total - enc_kizyun > 250) ){
+      if((Wide == 0 && Wide_old == 0) && (enc_total - enc_kizyun > 250) ){
         pattern = 53;
         cnt1 = 0;
         enc_kizyun = enc_total;         // ここを基準とする
@@ -1798,9 +1948,9 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
     case 53:
       // 左レーンチェンジ　新しい中心線が見つかるまで曲げる
       led_out( 0x1 );
-      tsl1401_mode = 2;//右無視
+      camera_mode = 2;//右無視
 
-      set_angle = 4500;             // +で左 -で右にハンドルを切ります 1度あたり48
+      set_angle = 4600;             // +で左 -で右にハンドルを切ります 1度あたり48
       motor_st( pwm_kakudo );
 
       if(enc > i_H_TOPSPEED2 ){
@@ -1810,15 +1960,15 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
 			  motor_f( x, x );
         motor_r( r, r );
       }else{
-        motor_f( 0, 80 );
-        motor_r( 0, 20 );
+        motor_f( 0, 50 );
+        motor_r( -15, 20 );
       }
 
       if(enc_total - enc_kizyun > 100){
-        if((-50 < tsl1401_Center)&&(tsl1401_Center < -10) && tsl1401_Wide != 0 ) { 
+        if((-50 < Center)&&(Center < -10) && Wide != 0 ) { 
           pattern = 54;
           cnt1 = 0;
-          tsl1401_mode = 0;//通常
+          camera_mode = 0;//通常
           enc_kizyun = enc_total;         // ここを基準とする
         }
       }
@@ -1828,11 +1978,11 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
     case 54:
       // 左レーンチェンジ　
       led_out( 0x6 );
-      if((tsl1401_Center == 0)&&(tsl1401_Wide == 0)){ //インに落ちそう
-				set_angle = 3200;             // +で左 -で右にハンドルを切ります 1度あたり48
+      if((Center == 0)&&(Wide == 0)){ //インに落ちそう
+				set_angle = 3000;             // +で左 -で右にハンドルを切ります 1度あたり48
 			
       }else{
-				set_angle = 2800;             // +で左 -で右にハンドルを切ります 1度あたり48
+				set_angle = 2600;             // +で左 -で右にハンドルを切ります 1度あたり48
       }
       motor_st( pwm_kakudo );
 
@@ -1847,7 +1997,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
         motor_r( 60, 60 );
       }
 
-      if(13 < tsl1401_Center && tsl1401_Wide != 0  ) {//曲げ終わりチェック
+      if(13 < Center && Wide != 0  ) {//曲げ終わりチェック
         pattern = 55;
         cnt1 = 0;
         enc_kizyun = enc_total;         // ここを基準とする
@@ -1857,26 +2007,39 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
     case 55:
       // 左レーンチェンジ　安定するまで新しい中心線をトレース
       led_out( 0x2 );
-      if(tsl1401_Wide != 0 && -20 < tsl1401_Center && tsl1401_Center < 20 ){
+      if(Wide != 0 && -30 < Center && Center < 15 ){
         motor_st( pwm_trace );
+
+        if(enc > i_H_TOPSPEED2 ){
+          x=(i_H_TOPSPEED2-enc)*10;
+          r=(i_H_TOPSPEED-enc)*10;
+        
+          motor_f( x, x );
+          motor_r( r, r );
+        }else{
+          motor_f( 100, 30 );
+          motor_r( 90, 0 );
+        }
       }else{
-        set_angle = -2000;             // +で左 -で右にハンドルを切ります 1度あたり48
+        set_angle = -3000;             // +で左 -で右にハンドルを切ります 1度あたり48
         motor_st( pwm_kakudo );
+
+        if(enc > i_H_TOPSPEED2 ){
+          x=(i_H_TOPSPEED2-enc)*10;
+          r=(i_H_TOPSPEED-enc)*10;
+        
+          motor_f( x, x );
+          motor_r( r, r );
+        }else{
+          motor_f( 60, 10 );
+          motor_r( 30, 0 );
+        }
       }
       
-      if(enc > i_H_TOPSPEED2 ){
-        x=(i_H_TOPSPEED2-enc)*10;
-			  r=(i_H_TOPSPEED-enc)*10;
-			
-			  motor_f( x, x );
-        motor_r( r, r );
-      }else{
-        motor_f( 100, 30 );
-        motor_r( 90, 0 );
-      }
+      
 
       if(enc_total - enc_kizyun > 50){
-        if((-20 < tsl1401_Center)&&(tsl1401_Center < 20) && tsl1401_Wide != 0 ) { 
+        if((-20 < Center)&&(Center < 15) && (Wide != 0 && Wide < 20) ) { 
           pattern = 11;
           cnt1 = 0;
           enc_kizyun = enc_total;         // ここを基準とする
@@ -1933,7 +2096,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
         motor_r( 100, 100 );
       }
       
-      if(((tsl1401_Wide == 0 && tsl1401_Wide_old == 0 )  || check_crossline() == 1 ) && (enc_total - enc_kizyun > 250) ){
+      if((Wide == 0 && Wide_old == 0) && (enc_total - enc_kizyun > 250) ){
         pattern = 63;
         cnt1 = 0;
         enc_kizyun = enc_total;         // ここを基準とする
@@ -1948,9 +2111,9 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
     case 63:
       // 右レーンチェンジ　新しい中心線が見つかるまで曲げる
       led_out( 0x1 );
-      tsl1401_mode = 3;//左無視
+      camera_mode = 3;//左無視
 
-      set_angle = -4500;             // +で左 -で右にハンドルを切ります 1度あたり48
+      set_angle = -4600;             // +で左 -で右にハンドルを切ります 1度あたり48
       motor_st( pwm_kakudo );
 
       if(enc > i_H_TOPSPEED2 ){
@@ -1960,15 +2123,15 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
 			  motor_f( x, x );
         motor_r( r, r );
       }else{
-        motor_f( 80, 0 );
-        motor_r( 20, 0 );
+        motor_f( 50, 0 );
+        motor_r( 20, -15 );
       }
 
       if(enc_total - enc_kizyun > 100){
-        if((10 < tsl1401_Center)&&(tsl1401_Center < 50) && tsl1401_Wide != 0 ) { 
+        if((10 < Center)&&(Center < 50) && Wide != 0 ) { 
           pattern = 64;
           cnt1 = 0;
-          tsl1401_mode = 0;//通常
+          camera_mode = 0;//通常
           enc_kizyun = enc_total;         // ここを基準とする
         }
       }
@@ -1978,11 +2141,11 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
     case 64:
       // 右レーンチェンジ　
       led_out( 0x6 );
-      if((tsl1401_Center == 0)&&(tsl1401_Wide == 0)){ //インに落ちそう
-				set_angle = -3200;             // +で左 -で右にハンドルを切ります 1度あたり48
+      if((Center == 0)&&(Wide == 0)){ //インに落ちそう
+				set_angle = -3000;             // +で左 -で右にハンドルを切ります 1度あたり48
 			
       }else{
-				set_angle = -2800;             // +で左 -で右にハンドルを切ります 1度あたり48
+				set_angle = -2600;             // +で左 -で右にハンドルを切ります 1度あたり48
       }
       motor_st( pwm_kakudo );
 
@@ -1997,7 +2160,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
         motor_r( 60, 60 );
       }
 
-      if(tsl1401_Center < -13 && tsl1401_Wide != 0  ) {//曲げ終わりチェック
+      if(Center < -13 && Wide != 0  ) {//曲げ終わりチェック
         pattern = 65;
         cnt1 = 0;
         enc_kizyun = enc_total;         // ここを基準とする
@@ -2007,26 +2170,39 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
     case 65:
       led_out( 0x2 );
       //右レーンチェンジ　安定するまで新しい中心線をトレース
-      if(tsl1401_Wide != 0 && -20 < tsl1401_Center && tsl1401_Center < 20 ){
+      if(Wide != 0 && -15 < Center && Center < 30 ){
         motor_st( pwm_trace );
+
+        if(enc > i_H_TOPSPEED2 ){
+          x=(i_H_TOPSPEED2-enc)*10;
+          r=(i_H_TOPSPEED-enc)*10;
+        
+          motor_f( x, x );
+          motor_r( r, r );
+        }else{
+          motor_f( 30, 100 );
+          motor_r( 0, 90 );
+        }
       }else{
-        set_angle = 2000;             // +で左 -で右にハンドルを切ります 1度あたり48
+        set_angle = 3000;             // +で左 -で右にハンドルを切ります 1度あたり48
         motor_st( pwm_kakudo );
+
+        if(enc > i_H_TOPSPEED2 ){
+          x=(i_H_TOPSPEED2-enc)*10;
+          r=(i_H_TOPSPEED-enc)*10;
+        
+          motor_f( x, x );
+          motor_r( r, r );
+        }else{
+          motor_f( 10, 60 );
+          motor_r( 0, 30 );
+        }
       }
       
-      if(enc > i_H_TOPSPEED2 ){
-        x=(i_H_TOPSPEED2-enc)*10;
-			  r=(i_H_TOPSPEED-enc)*10;
-			
-			  motor_f( x, x );
-        motor_r( r, r );
-      }else{
-        motor_f( 30, 100 );
-        motor_r( 0, 90 );
-      }
+      
 
       if(enc_total - enc_kizyun > 50){
-        if((-20 < tsl1401_Center)&&(tsl1401_Center < 20) && tsl1401_Wide != 0 ) { 
+        if((-15 < Center)&&(Center < 20) && (Wide != 0 && Wide < 20) ) { 
           pattern = 11;
           cnt1 = 0;
           enc_kizyun = enc_total;         // ここを基準とする
@@ -2372,7 +2548,7 @@ int check_crossline( void )
 {
     int ret = 0;
 
-    if( (tsl1401_Wide > 50) || ((tsl1401_Wide >= 32) && (-7 < tsl1401_Center ) && (tsl1401_Center < 7))  ){
+    if( (Wide > 50) || ((Wide >= 32) && (-7 < Center ) && (Center < 7))  ){
 		  ret = 1;			/* クロスライン発見 */
 	  }
     return ret;
@@ -2387,14 +2563,14 @@ int check_rightline( void )
 {
     int ret = 0;
 
-    if(28 < tsl1401_Wide && tsl1401_Wide < 45){
-		  if(tsl1401_Center > 5){//センター右寄り
+    if(28 < Wide && Wide < 45){
+		  if(Center > 5){//センター右寄り
 			  ret = 1;
 		  }
 	  }
 
-    if(25 < tsl1401_Wide && tsl1401_Wide < 45){
-		  if(tsl1401_Center > 7){//センター右寄り
+    if(25 < Wide && Wide < 45){
+		  if(Center > 7){//センター右寄り
 			  ret = 1;
 		  }
 	  }
@@ -2410,14 +2586,14 @@ int check_leftline( void )
 {
     int ret = 0;
 
-    if(28 < tsl1401_Wide && tsl1401_Wide < 45){
-		  if(tsl1401_Center < -5){//センター左寄り
+    if(28 < Wide && Wide < 45){
+		  if(Center < -5){//センター左寄り
 			  ret = 1;
 		  }
 	  }
 
-    if(25 < tsl1401_Wide && tsl1401_Wide < 45){
-		  if(tsl1401_Center < -7){//センター左寄り
+    if(25 < Wide && Wide < 45){
+		  if(Center < -7){//センター左寄り
 			  ret = 1;
 		  }
 	  }
@@ -2433,8 +2609,8 @@ int check_rightline_forC( void )
 {
     int ret = 0;
 
-    if(tsl1401_Wide > 25){
-		  if(tsl1401_Center > 1){//センター右寄り
+    if(Wide > 25){
+		  if(Center > 1){//センター右寄り
 			  ret = 1;
 		  }
 	  }
@@ -2450,8 +2626,8 @@ int check_leftline_forC( void )
 {
     int ret = 0;
 
-    if(tsl1401_Wide > 25){
-		  if(tsl1401_Center < -1){//センター右寄り
+    if(Wide > 25){
+		  if(Center < -1){//センター右寄り
 			  ret = 1;
 		  }
 	  }
@@ -2500,13 +2676,13 @@ int getSakaAngle( void )
 //**********************************************************************
 void servoControl( void )
 {
-    static int tsl1401_Center_before = 0;         // 前回のアナログセンサ値
+    static int Center_before = 0;         // 前回のアナログセンサ値
     int ret;
     float work_p, work_d;
 
     // ステアリングモータ用PWM値計算
-    work_p = df_p * (tsl1401_Center64 -64 + i_Center_offset);                   // 比例
-    work_d = df_d * (tsl1401_Center_before - (tsl1401_Center64 -64 + i_Center_offset) );  // 微分(目安はPの5～10倍)
+    work_p = df_p * (Center + i_Center_offset);                   // 比例
+    work_d = df_d * (Center_before - (Center + i_Center_offset) );  // 微分(目安はPの5～10倍)
     ret = (int)(work_p - work_d);
 
     // PWMの上限、下限の設定
@@ -2518,7 +2694,7 @@ void servoControl( void )
     }
     pwm_trace = ret;
 
-    tsl1401_Center_before = (tsl1401_Center64 -64 + i_Center_offset);                 // 次回はこの値が1ms前の値となる
+    Center_before = (Center + i_Center_offset);                 // 次回はこの値が1ms前の値となる
 }
 
 //**********************************************************************
@@ -2741,24 +2917,40 @@ void set_microSD_dateTime( uint16_t* date, uint16_t* time )
                     getCompilerSecond( C_TIME ) );
 }
 
+
+
+
+
+
+
+
+
+
+
+//以下カメラ処理用 ///////////////////////////////////////////////////////////////////////////////
+
 //**********************************************************************
-// tsl1401 
+// tsl1401 （走行用割り込みより優先度　高い）
 //**********************************************************************
+void GPTCallback(timer_callback_args_t __attribute((unused)) * p_args){
+
+  if( f_setup_end != 0 ) {  // セットアップ実行中ではない
+    tsl1401();
+  }
+
+  // usをGPTカウント値に変換
+  uint32_t counts =
+        (uint32_t)((uint64_t)gpt_timer.get_freq_hz()
+                   * tsl1401_EXtime / 1000000ULL);
+
+  // 次の周期を設定
+  gpt_timer.set_period(counts);
+  
+}
+
 void tsl1401(){
  
-  static int EXcnt = 0;
-  
-  if(EXcnt > 0){
-    EXcnt--;
-    return;
-  }
-  EXcnt = 2; // EXcntの回数無視 1ときは2msに1回撮影する
-  
-
-  tsl1401_Wide_old = tsl1401_Wide;
-  tsl1401_Center_old = tsl1401_Center;
-
-  switch(tsl1401_mode){
+  switch(camera_mode){
 			case 0://通常モード
         ImageCapture(TSL1401_LineStart,TSL1401_LineStop);			//イメージキャプチャー
 	      binarization(TSL1401_LineStart,TSL1401_LineStop); 		//２値化
@@ -2788,35 +2980,54 @@ void tsl1401(){
 			
 				break;
   }
+  expose();//露光時間調整
 
   tsl1401_Center_lasttime = tsl1401_Center64;//過去の値を保存
 
-#ifdef DEBUG_PRINT
-  static int print_cnt = 0;
-  print_cnt++;
-	if(print_cnt >= 100 / (EXcnt+1)){
-  //if(print_cnt >= 100 ){
-    for(int i = TSL1401_LineStart; i <=TSL1401_LineStop; i+=1)Serial.print(BinarizationData[i]);
-/*
-    for(int i = TSL1401_LineStart; i <=TSL1401_LineStop; i+=1){
-      Serial.print(ImageData[i]);
-      Serial.print(",");
+}
+
+ /************************************************************************/
+/* 露光時間調整                                                   */
+/************************************************************************/
+void expose( void ){
+  if(0 && IR_calib_flag == 0){//電源を入れた直後
+    if(TSL1401_TARGET + 1000 < tsl1401_Min2){
+      tsl1401_EXtime -= 1;
+      if(tsl1401_EXtime < 0)tsl1401_EXtime = 0;
+
+    }else if (tsl1401_Min2 < TSL1401_TARGET - 1000){
+      tsl1401_EXtime += 1;
     }
-*/
 
-    Serial.print(" Max2 = ");Serial.print(tsl1401_Max2);
-    Serial.print(" Min2 = ");Serial.print(tsl1401_Min2);
-    Serial.print(" Center = ");Serial.print(tsl1401_Center64);
-    Serial.print(" Wide = ");Serial.print(tsl1401_Wide);
-    Serial.print(" Lsensor = ");Serial.print(tsl1401_Lsensor);
-    Serial.print(" Rsensor = ");Serial.print(tsl1401_Rsensor);
-    Serial.print(" mode = ");Serial.print(tsl1401_mode);
-    Serial.print(" WB_ave= ");Serial.print(tsl1401_WB_ave);
-    Serial.println("");
-    print_cnt = 0;
+    if(tsl1401_EXtime < 1200)tsl1401_EXtime = 1200;   //1200usより短くしない
+    if(3000 < tsl1401_EXtime)tsl1401_EXtime = 3000; //3000usより長くしない
+
+  }else{
+    if(tsl1401_Wide != 0 && tsl1401_Wide < 40){//前黒、全白ではないとき露光時間を調整する
+      if(TSL1401_TARGET + 1000 < tsl1401_Min2){//かなり明るい
+        tsl1401_EXtime -= 100;
+      
+      }else if(TSL1401_TARGET + 500 < tsl1401_Min2){//明るい
+        tsl1401_EXtime -= 10;
+        
+      }else if(TSL1401_TARGET + 100 < tsl1401_Min2){//少し明るい
+        tsl1401_EXtime -= 1;
+    
+      }else if (tsl1401_Min2 < TSL1401_TARGET - 1000){//かなり暗い
+        tsl1401_EXtime += 100;
+      
+      }else if (tsl1401_Min2 < TSL1401_TARGET - 500){//暗い
+        tsl1401_EXtime += 10;
+       
+      }else if (tsl1401_Min2 < TSL1401_TARGET - 100){//少し暗い
+        tsl1401_EXtime += 1; 
+      }
+
+      if(tsl1401_EXtime < 1200)tsl1401_EXtime = 1200;   //1200usより短くしない
+      if(3000 < tsl1401_EXtime)tsl1401_EXtime = 3000; //3000usより長くしない
+
+    }
   }
-#endif
-
 }
 
  /************************************************************************/
@@ -2843,7 +3054,7 @@ void ImageCapture(int linestart, int linestop){
     //      マイコンの性能が良いので CLK_HIGH と　CLK_LOW　の間に待ち時間が必要  ない場合数回に一回謎の値になる
     do{
 		  ImageData[i] = AD_002 ;
-      for(int cnt = 0; cnt < 30; cnt++);
+      for(int cnt = 0; cnt < 10; cnt++)asm("nop");
     }while(ImageData[i] == 0);
 
 		TSL1401_CLK_LOW;
@@ -2852,7 +3063,7 @@ void ImageCapture(int linestart, int linestop){
 		TSL1401_CLK_HIGH;	
     do{
 		  ImageData[i] = AD_002 ;
-      for(int cnt = 0; cnt < 30; cnt++);
+      for(int cnt = 0; cnt < 10; cnt++)asm("nop");
     }while(ImageData[i] == 0);
 		TSL1401_CLK_LOW;
 	}
@@ -2863,7 +3074,7 @@ void ImageCapture(int linestart, int linestop){
 
 		do{
 		  ImageData[i] = AD_002 ; 
-      for(int cnt = 0; cnt < 30; cnt++);
+      for(int cnt = 0; cnt < 10; cnt++)asm("nop");
     }while(ImageData[i] == 0);
 
 		TSL1401_CLK_LOW;
@@ -2893,7 +3104,7 @@ void ImageCapture(int linestart, int linestop){
 		TSL1401_CLK_HIGH;
 		do{
 		  ImageData[i] = AD_002 ;
-      for(int cnt = 0; cnt < 30; cnt++);
+      for(int cnt = 0; cnt < 10; cnt++)asm("nop");
     }while(ImageData[i] == 0);
     
 		TSL1401_CLK_LOW;
@@ -2902,7 +3113,7 @@ void ImageCapture(int linestart, int linestop){
 		TSL1401_CLK_HIGH;		
     do{
 		  ImageData[i] = AD_002 ;
-      for(int cnt = 0; cnt < 30; cnt++);
+      for(int cnt = 0; cnt < 10; cnt++)asm("nop");
     }while(ImageData[i] == 0);
 
 		TSL1401_CLK_LOW;
@@ -2920,34 +3131,26 @@ void binarization(int linestart, int linestop)
 	int i,a;
 	
 	/* 最高値と最低値から間の値を求める */
-
 /*
 	a  = ((tsl1401_Max2 + tsl1401_Min2) >> 1);
 	tsl1401_Ave = ((a+tsl1401_Min2) >> 1);
 	tsl1401_Ave = ((a+tsl1401_Ave) >> 1);
 */
-
   a  = ((tsl1401_Max2 + tsl1401_Min2) >> 1);
   tsl1401_Ave = ((a+tsl1401_Max2) >> 1);
 
 
- // tsl1401_Ave   = ((tsl1401_Max2 + tsl1401_Min2) >> 1);
-
-	
 	/* 黒は０　白は１にする */
 	tsl1401_White = 0;					/* 白の数を０にする */
 	
-  //if((tsl1401_mode == 0) && (tsl1401_Min2 > 13500) && (tsl1401_WB_ave < tsl1401_Max2 )){
-  if((tsl1401_mode == 0) && (tsl1401_WB_ave - 2000 < tsl1401_Min2 ) ){
+  if((camera_mode == 0) && (tsl1401_Min2 > 14000) ){
     /* 白が一直線のとき */
       tsl1401_White = 127;
       for(i = linestart ; i <= linestop; i++) {
         BinarizationData[i] = 1;
       }
 
-	//if((tsl1401_Max2 - tsl1401_Min2 > 5000) || (tsl1401_mode != 0)){ //最大と最小の差があるとき  
-  //}else if((tsl1401_Max2 - tsl1401_Min2 > 4000) || (pattern == 10 || pattern == 11)){ //最大と最小の差があるとき  
-  }else if((tsl1401_Max2 - tsl1401_Min2 > 4000)){ //最大と最小の差があるとき  
+  }else if((tsl1401_Max2 - tsl1401_Min2 > 5000)){ //最大と最小の差があるとき  
     for(i = linestart ; i <= linestop; i++) {
 			if( ImageData[i] > tsl1401_Ave ){ //閾値以上
 				tsl1401_White++;			
@@ -2957,11 +3160,10 @@ void binarization(int linestart, int linestop)
 			}	
 		}
 
-    //if((tsl1401_White > 20) && (tsl1401_mode == 0)){
-    if((tsl1401_mode == 0) && (tsl1401_White > 25)){
+    if((camera_mode == 0) && (tsl1401_White > 25)){//クロスラインの可能性があるので閾値を変更して再判定
       tsl1401_White = 0;
       for(i = linestart ; i <= linestop; i++) {
-        if( ImageData[i] > tsl1401_WB_ave ){ //閾値以上
+        if( ImageData[i] > tsl1401_WB_ave ){ //閾値以上(最後にラインが見えたときの閾値)
           tsl1401_White++;			
           BinarizationData[i] = 1;
         }else{
@@ -2971,22 +3173,10 @@ void binarization(int linestart, int linestop)
     }
 
   }else{
-    if(tsl1401_Max2 < tsl1401_WB_ave){
-      /* 黒が一面のとき */
-      for(i = linestart ; i <= linestop; i++) {
-				  BinarizationData[i] = 0;
-			}
-    }else{
-      //差は少ないが真っ黒、真っ白ではなさそう
-      for(i = linestart ; i <= linestop; i++) {
-        if( ImageData[i] > tsl1401_Ave ){ //閾値以上	
-          tsl1401_White++;			
-          BinarizationData[i] = 1;
-        }else{
-          BinarizationData[i] = 0;
-        }	
-      }
-    }
+    /* 黒が一面のとき */
+    for(i = linestart ; i <= linestop; i++) {
+			BinarizationData[i] = 0;
+		}
 	}
 
 	//範囲外は黒に
@@ -3051,9 +3241,9 @@ void WhiteLineWide(int linestart, int linestop)
 			
 			
 		//ライン細すぎ || ( 前回、黒又は白一色ではない && ハーフラインなどではない &&  (急にラインが移動した))
-		//if((((tsl1401_mode == 1) && (tsl1401_Wide < 3)) || ((tsl1401_mode != 1) && (tsl1401_Wide < 4))) || ((tsl1401_Center_lasttime != 64) && (tsl1401_White < 13) && (((tsl1401_Center64 - tsl1401_Center_lasttime) > 10) || ((tsl1401_Center64 - tsl1401_Center_lasttime) < -10)))){
+		//if((((camera_mode == 1) && (tsl1401_Wide < 3)) || ((camera_mode != 1) && (tsl1401_Wide < 4))) || ((tsl1401_Center_lasttime != 64) && (tsl1401_White < 13) && (((tsl1401_Center64 - tsl1401_Center_lasttime) > 10) || ((tsl1401_Center64 - tsl1401_Center_lasttime) < -10)))){
 		//ライン細すぎ 
-    if(((tsl1401_mode == 1) && (tsl1401_Wide < 3)) || ((tsl1401_mode != 1) && (tsl1401_Wide < 5))){
+    if(((camera_mode == 1) && (tsl1401_Wide < 3)) || ((camera_mode != 1) && (tsl1401_Wide < 5))){
 					
 			if(tsl1401_Center_lasttime < 64){
 						
@@ -3073,7 +3263,7 @@ void WhiteLineWide(int linestart, int linestop)
   if(tsl1401_WB_ave == 0){
       tsl1401_WB_ave = tsl1401_Ave;//全白、前黒の閾値を更新
   }else{
-    if( 7 < tsl1401_Wide && tsl1401_Wide < 20){//ラインが見えている場合
+    if( 4 < tsl1401_Wide && tsl1401_Wide < 20){//ラインが見えている場合
       tsl1401_WB_ave = tsl1401_Ave;//全白、前黒の閾値を更新
     }		
   }
