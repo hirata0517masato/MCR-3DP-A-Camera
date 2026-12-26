@@ -249,7 +249,7 @@ volatile float vbat;                    // 電圧
 //--------------------------------------------------------------------------------------
 //パラメータ
 /* 最大走行時間 (0.01秒)  1200 = 12s   */
-#define 	MAXTIME 			1650 //1100	 
+#define 	MAXTIME 			1200 //1100	 
 
 volatile uint16_t df_debug = 0;             // デバッグモード
 
@@ -269,7 +269,7 @@ volatile int		    i_TOPSPEED	=		50;		//直線
 #define		MOTOR_OUT_BASE			100		//カーブ用　外側モーター用パラメーター
 
 //前半
-volatile int			i_SPEED_DOWN	=		200;//5		//角度によりi_TOPSPEEDを減速 カーブ前半 8 6
+volatile int			i_SPEED_DOWN	=		250;//5		//角度によりi_TOPSPEEDを減速 カーブ前半 8 6
 volatile int			i_MOTOR_out_R	=	 	100;//1		//外側モーター用パラメーター 1	-2
 volatile int			i_MOTOR_in_F	=		300;//4		//内側モーター用パラメーター 	2 	1
 volatile int			i_MOTOR_in_R	=		100;//-2		//内側モーター用パラメーター -2	-3
@@ -277,7 +277,7 @@ volatile int			i_MOTOR_in_R	=		100;//-2		//内側モーター用パラメータ�
 //後半
 #define		Cu_N_time			200	//Cu_N_time ms カーブを走行すると後半になる 
 
-volatile int			i_SPEED_DOWN_N=		300;//7		//角度によりi_TOPSPEEDを減速  カーブ後半 11 10
+volatile int			i_SPEED_DOWN_N=		400;//7		//角度によりi_TOPSPEEDを減速  カーブ後半 11 10
 volatile int			i_MOTOR_out_R_N=	300;//5		//外側モーター用パラメーター 後半	5	5
 volatile int			i_MOTOR_in_F_N=		500;//8		//内側モーター用パラメーター　後半	6	6
 volatile int			i_MOTOR_in_R_N=		300;//6		//内側モーター用パラメーター　後半	3	3
@@ -322,7 +322,7 @@ volatile int			i_MOTOR_in_R_N_saka=		200;//6		//内側モーター用パラメ�
 #define		    TOPSPEED_CH_Len		700		//クランク、ハーフ直後のこの距離未満はカーブ進入時のブレーキなし
 
 //クランク
-volatile int		  i_C_TOPSPEED	=		32;		//クランク(入) 28
+volatile int		  i_C_TOPSPEED	=		30;		//クランク(入) 28
 volatile int		  i_C_TOPSPEED2	=		50;		//クランク(出)
 
 //-------------------------------------------------------------
@@ -772,6 +772,49 @@ void GPT3Callback(timer_callback_args_t __attribute((unused)) * p_args){
   if(i_Timer10 >= 10)i_Timer10 = 0;
   //エンコーダ関連　ここまで
 
+  
+  // 10回中1回実行する処理
+/*  switch( cnt_start % 10 ) {
+    case 0:
+    case 5: //5msに１回ログ保存する
+ */ 
+  if(cnt_start%3 == 0){//3msに１回ログ保存する
+      if( log_st == LOG_WRITE) {
+        log_buff[log_write].time    = cnt_start;
+        log_buff[log_write].ptn     = pattern;
+        log_buff[log_write].Center = Center;
+        log_buff[log_write].Wide = Wide;
+        log_buff[log_write].angle   = ang;
+
+        log_buff[log_write].lf      = log_raw.lf;
+        log_buff[log_write].rf      = log_raw.rf;
+        log_buff[log_write].lr      = log_raw.lr;
+        log_buff[log_write].rr      = log_raw.rr;
+        log_buff[log_write].st      = log_raw.st;
+        log_buff[log_write].encoder = enc;
+
+        log_buff[log_write].saka_ad = saka;
+        log_buff[log_write].IR_sa = IR_sa;
+        log_buff[log_write].IR_saka_flag = IR_saka_flag;
+
+        log_buff[log_write].camera_mode = camera_mode;
+        log_buff[log_write].camera_Max = camera_Max;
+        log_buff[log_write].camera_Min = camera_Min;
+        log_buff[log_write].camera_Ave = camera_Ave;
+
+        log_buff[log_write].tsl1401_WB_ave = tsl1401_WB_ave;
+        log_buff[log_write].tsl1401_EXtime = tsl1401_EXtime;
+
+        //log_buff[log_write].vbat = (int)(vbat*100);
+      
+        log_write++;
+        if( log_write >= LOG_MAX ) {
+          log_write = 0;
+        }
+      }
+      //break;
+  }
+
 }
 
 ///*****************************************************************
@@ -984,47 +1027,6 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
 */
 
 
-  // 10回中1回実行する処理
-/*  switch( cnt_start % 10 ) {
-    case 0:
-    case 5: //5msに１回ログ保存する
- */ 
-  if(cnt_start%3 == 0){//3msに１回ログ保存する
-      if( log_st == LOG_WRITE) {
-        log_buff[log_write].time    = cnt_start;
-        log_buff[log_write].ptn     = pattern;
-        log_buff[log_write].Center = Center;
-        log_buff[log_write].Wide = Wide;
-        log_buff[log_write].angle   = ang;
-
-        log_buff[log_write].lf      = log_raw.lf;
-        log_buff[log_write].rf      = log_raw.rf;
-        log_buff[log_write].lr      = log_raw.lr;
-        log_buff[log_write].rr      = log_raw.rr;
-        log_buff[log_write].st      = log_raw.st;
-        log_buff[log_write].encoder = enc;
-
-        log_buff[log_write].saka_ad = saka;
-        log_buff[log_write].IR_sa = IR_sa;
-        log_buff[log_write].IR_saka_flag = IR_saka_flag;
-
-        log_buff[log_write].camera_mode = camera_mode;
-        log_buff[log_write].camera_Max = camera_Max;
-        log_buff[log_write].camera_Min = camera_Min;
-        log_buff[log_write].camera_Ave = camera_Ave;
-
-        log_buff[log_write].tsl1401_WB_ave = tsl1401_WB_ave;
-        log_buff[log_write].tsl1401_EXtime = tsl1401_EXtime;
-
-        //log_buff[log_write].vbat = (int)(vbat*100);
-      
-        log_write++;
-        if( log_write >= LOG_MAX ) {
-          log_write = 0;
-        }
-      }
-      //break;
-  }
 
 
 
@@ -1359,7 +1361,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
       if(saka_cnt < saka_max){
         if( -1440 < ang && ang < 1440 ) {
           // 上り坂チェック
-          if( saka >= 9000) {
+          if( saka >= 7000) {
             cnt_up++;
           } else {
             cnt_up = 0;
@@ -1727,7 +1729,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
       set_angle = -6200;             // +で左 -で右にハンドルを切ります 1度あたり48
       motor_st( pwm_kakudo );
 
-      motor_f( 20,  10 );
+      motor_f( 20,  0 );
       motor_r( 15, 5 );
 
       if((enc_total - enc_kizyun > 150)){// 曲げ終わりチェック
@@ -1750,14 +1752,14 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
       if(Wide != 0 && -30 < Center && Center < 30 ){
         motor_st( pwm_trace );
 
-        motor_f( 50, 20 );
+        motor_f( 40, 10 );
         motor_r( 25, 5 );
 
       }else{
         set_angle = -6200;             // +で左 -で右にハンドルを切ります 1度あたり48
         motor_st( pwm_kakudo );
 
-        motor_f( 20,  10 );
+        motor_f( 20,  0 );
         motor_r( 15, 5 );
       }
 
@@ -1812,7 +1814,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
       set_angle = 6200;             // +で左 -で右にハンドルを切ります 1度あたり48
       motor_st( pwm_kakudo );
 
-      motor_f( 10,  20 );
+      motor_f( 0,  20 );
       motor_r(  5, 15 );
 
       if((enc_total - enc_kizyun > 150)){// 曲げ終わりチェック
@@ -1835,13 +1837,13 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
       if(Wide != 0 && -30 < Center && Center < 30 ){
         motor_st( pwm_trace );
 
-        motor_f( 20, 50 );
+        motor_f( 10, 40 );
         motor_r(  5, 25 );
       }else{
         set_angle = 6200;             // +で左 -で右にハンドルを切ります 1度あたり48
         motor_st( pwm_kakudo );
 
-        motor_f( 10,  20 );
+        motor_f(  0,  20 );
         motor_r(  5, 15 );
       }
 
@@ -2006,8 +2008,10 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
 
     case 55:
       // 左レーンチェンジ　安定するまで新しい中心線をトレース
+      camera_mode = 3;//左無視
+
       led_out( 0x2 );
-      if(Wide != 0 && -30 < Center && Center < 15 ){
+      if(Wide != 0 && -10 < Center && Center < 30 ){
         motor_st( pwm_trace );
 
         if(enc > i_H_TOPSPEED2 ){
@@ -2041,6 +2045,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
       if(enc_total - enc_kizyun > 50){
         if((-20 < Center)&&(Center < 15) && (Wide != 0 && Wide < 20) ) { 
           pattern = 11;
+          camera_mode = 0;//通常
           cnt1 = 0;
           enc_kizyun = enc_total;         // ここを基準とする
           led_out( 0x0 );
@@ -2170,7 +2175,9 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
     case 65:
       led_out( 0x2 );
       //右レーンチェンジ　安定するまで新しい中心線をトレース
-      if(Wide != 0 && -15 < Center && Center < 30 ){
+      camera_mode = 2;//右無視
+
+      if(Wide != 0 && -35 < Center && Center < 10 ){
         motor_st( pwm_trace );
 
         if(enc > i_H_TOPSPEED2 ){
@@ -2199,11 +2206,10 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
         }
       }
       
-      
-
       if(enc_total - enc_kizyun > 50){
         if((-15 < Center)&&(Center < 20) && (Wide != 0 && Wide < 20) ) { 
           pattern = 11;
+          camera_mode = 0;//通常
           cnt1 = 0;
           enc_kizyun = enc_total;         // ここを基準とする
           led_out( 0x0 );
@@ -3160,7 +3166,7 @@ void binarization(int linestart, int linestop)
 			}	
 		}
 
-    if((camera_mode == 0) && (tsl1401_White > 25)){//クロスラインの可能性があるので閾値を変更して再判定
+    if((camera_mode == 0) && (tsl1401_White > 19)){//クロスラインの可能性があるので閾値を変更して再判定
       tsl1401_White = 0;
       for(i = linestart ; i <= linestop; i++) {
         if( ImageData[i] > tsl1401_WB_ave ){ //閾値以上(最後にラインが見えたときの閾値)
@@ -3243,7 +3249,7 @@ void WhiteLineWide(int linestart, int linestop)
 		//ライン細すぎ || ( 前回、黒又は白一色ではない && ハーフラインなどではない &&  (急にラインが移動した))
 		//if((((camera_mode == 1) && (tsl1401_Wide < 3)) || ((camera_mode != 1) && (tsl1401_Wide < 4))) || ((tsl1401_Center_lasttime != 64) && (tsl1401_White < 13) && (((tsl1401_Center64 - tsl1401_Center_lasttime) > 10) || ((tsl1401_Center64 - tsl1401_Center_lasttime) < -10)))){
 		//ライン細すぎ 
-    if(((camera_mode == 1) && (tsl1401_Wide < 3)) || ((camera_mode != 1) && (tsl1401_Wide < 5))){
+    if(((camera_mode == 1) && (tsl1401_Wide < 3)) || ((camera_mode != 1) && (tsl1401_Wide < 8))){
 					
 			if(tsl1401_Center_lasttime < 64){
 						
