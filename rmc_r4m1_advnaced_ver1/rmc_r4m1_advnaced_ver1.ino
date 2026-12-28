@@ -837,16 +837,6 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
   IR_L_tmp = AD_001;
   IR_R_tmp = AD_000;
 
- /* 
-  cnt_start++;
-  cnt1++;
-  if( pattern >= 10 && pattern <= 1000 ) {
-    cnt_check_sen++;
-    cnt_check_enc++;
-    ul_cnt_straight_time_1ms++;
-	  ul_cnt_curve_time_1ms++;
-  }
- */ 
   //cnt_lcd++;
   //f_lcd = 1;
 
@@ -855,28 +845,6 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
   if( f_setup_end == 0 ) {              // セットアップ実行中はここで終わり
     return;
   }
-
-/*
-  // エンコーダ制御　ここから
-  i = INT_GPT0_CNT;
-  si_Encoder1_buf[i_Timer10]  = (i - enc_buff)/2;
-  enc_total += si_Encoder1_buf[i_Timer10];
-  if(enc_total < 0)enc_total = 0;
-  if((i - enc_buff)%2 == 0){
-    enc_buff = i;
-  }else{
-    enc_buff = i - 1;
-  }
- 
-  i = 0;
-	for(int k = 0; k < 10; k++)i += si_Encoder1_buf[k];
-	enc = i;
-
-  i_Timer10++;
-  if(i_Timer10 >= 10)i_Timer10 = 0;
-  //エンコーダ関連　ここまで
-*/
-
 
   //走行側で使用するカメラ値の取得　※この割り込み処理中にカメラ値が更新される可能性があるため、現時点の値を保存し使用する
   if((TSL1401_TARGET - 2000) < tsl1401_Min2){//明るさの最小値が 目標値-2000 より小さいときは異常なので更新しない
@@ -1089,8 +1057,6 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
       // プッシュスイッチが離されたら
       if( pushsw_get() == 0 && cnt1 >= 50 ) {
         log_st = LOG_INIT;              // ログ処理開始（ファイルオープンなど)
-      
-        angle0_ad  = AD_023;            // 0度の位置記憶
 
         cnt1 = 0;
         pattern = 3;
@@ -1125,7 +1091,6 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
         log_st = LOG_WRITE;             // ログ保存開始
         i_Center_offset = 0;
         pattern = 10;
-        pattern = 11;
       }
       break;
 
@@ -1745,17 +1710,18 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
 
     case 32:
       // 少し時間が経つまで待つ
-      //if((enc_total - enc_kizyun > 50)){
-        camera_mode = 0;//通常
-      //}
 
       if(Wide != 0 && -30 < Center && Center < 30 ){
+        camera_mode = 3;//左無視
+
         motor_st( pwm_trace );
 
         motor_f( 40, 10 );
         motor_r( 25, 5 );
 
       }else{
+        camera_mode = 0;//通常
+
         set_angle = -6200;             // +で左 -で右にハンドルを切ります 1度あたり48
         motor_st( pwm_kakudo );
 
@@ -1830,16 +1796,17 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
 
     case 42:
       // 少し時間が経つまで待つ
-      //if((enc_total - enc_kizyun > 50)){
-        camera_mode = 0;//通常
-      //}
-
+      
       if(Wide != 0 && -30 < Center && Center < 30 ){
+        camera_mode = 2;//右無視
+
         motor_st( pwm_trace );
 
         motor_f( 10, 40 );
         motor_r(  5, 25 );
       }else{
+        camera_mode = 0;//通常
+
         set_angle = 6200;             // +で左 -で右にハンドルを切ります 1度あたり48
         motor_st( pwm_kakudo );
 
