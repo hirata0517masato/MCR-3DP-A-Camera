@@ -244,7 +244,9 @@ volatile char f_saka_up;                // 坂アップフラグ 1:UP
 volatile char f_saka_down;              // 坂アップフラグ 1:DOWN
 volatile float vbat;                    // 電圧
 
-
+//コース記録関連
+volatile int run_mode = 0; //0:記憶無し 1:1コーススタート 2:2コーススタート
+volatile int c_cnt = 0; //クランク通過時にカウントアップ
 
 //--------------------------------------------------------------------------------------
 //パラメータ
@@ -324,6 +326,13 @@ volatile int			i_MOTOR_in_R_N_saka=		200;//6		//内側モーター用パラメ�
 //クランク
 volatile int		  i_C_TOPSPEED	=		30;		//クランク(入) 28
 volatile int		  i_C_TOPSPEED2	=		50;		//クランク(出)
+
+//白黒反転
+volatile char     WB_hanten[2][5] = {{0,1,0,0,0},
+                                     {0,0,1,0,0}};//0:通常 1:白黒反転
+
+volatile char     WB_hanten_Len[2][5] = {{1000,1000,1000,1000,1000},
+                                         {1000,1000,1000,1000,1000}};//反転モードの距離
 
 //-------------------------------------------------------------
 //ハーフ
@@ -490,7 +499,7 @@ void setup() {
   if(dipsw_get() == 3){//ログ取得モード
     //sp.setSpPattern( 0xf0f0 );
     cnt1 = 0;
-    while( cnt1 < 1500 ) {
+    while( cnt1 < 1000 ) {
       if( cnt1 % 200 < 100 ) {
         led_out( 0x5 );
       } else {
@@ -506,7 +515,7 @@ void setup() {
       // デバッグモードが１なら音を鳴らし、1.5秒間LEDの点灯方法を変える
       sp.setSpPattern( 0xf0f0 );
       cnt1 = 0;
-      while( cnt1 < 1500 ) {
+      while( cnt1 < 1000 ) {
         if( cnt1 % 200 < 100 ) {
           led_out( 0x5 );
         } else {
@@ -515,6 +524,32 @@ void setup() {
       }
     }
   
+    if(dipsw_get() == 1){
+      run_mode = 1;
+      while( cnt1 < 1000 ) {
+        if( cnt1 % 200 < 100 ) {
+          led_out( 0x4 );
+        } else {
+          led_out( 0x0 );
+        }
+      }
+      led_out( 0x0 );
+
+    }else if(dipsw_get() == 2){
+      run_mode = 2;
+      while( cnt1 < 1000 ) {
+        if( cnt1 % 200 < 100 ) {
+          led_out( 0x1 );
+        } else {
+          led_out( 0x0 );
+        }
+      }
+      led_out( 0x0 );
+
+    }else{
+      run_mode = 0;
+    }
+
     sp.setSpPattern( 0x8000 );            // 初期化終了
     f_setup_end = 1;                      // setup完了
   }
@@ -1302,7 +1337,13 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
         if(enc_kizyun == 0 || (enc_total - enc_kizyun > 100)){
           if( check_crossline() == 1 ) {    // クロスラインチェック
             cnt1 = 0;
-            pattern = 21;
+
+            if(run_mode != 0 && WB_hanten[run_mode-1][c_cnt] == 1){//クランクではなく白黒反転モード
+              pattern = 71;
+            }else{
+              pattern = 21;
+            }
+
             enc_kizyun = enc_total;         // ここを基準とする
             i_Center_offset = 0;
             break;
@@ -1664,6 +1705,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
           cnt1 = 0;
           enc_kizyun = enc_total;         // ここを基準とする
           pattern = 31;
+          c_cnt++;
           motor_mode_f( FREE, FREE );
 			    motor_mode_r( FREE, FREE );
           break;
@@ -1673,6 +1715,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
           cnt1 = 0;
           enc_kizyun = enc_total;         // ここを基準とする
           pattern = 41;
+          c_cnt++;
           motor_mode_f( FREE, FREE );
 			    motor_mode_r( FREE, FREE );
           break;
@@ -2187,6 +2230,69 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
 
       break;
 
+    case 71://白黒反転区間 クロスライン通過処理
+      led_out( 0x7 );
+
+      // クロスライン通過処理
+      if(Wide > 20 || Center < -20 || Center > 20 ){//クロスラインが見えているとき
+			  set_angle = 0;             // +で左 -で右にハンドルを切ります 1度あたり48
+        motor_st( pwm_kakudo );
+		  }else{
+			  motor_st( pwm_trace );
+		  } 
+
+      if( (enc >= i_TOPSPEED) ) {          // エンコーダによりスピード制御 
+        motor_f( 0, 0 );
+        motor_r( 0, 0 );
+		 
+      }else{
+        motor_f( 100, 100 );
+        motor_r( 100, 100 );
+      }	
+
+      if( cnt1 >= 50 ) {
+        cnt1 = 0;
+        camera_mode = 4;//白黒反転モード
+        pattern = 72;
+      }
+      break;
+
+    case 72://白黒反転区間
+      camera_mode = 4;//白黒反転モード
+
+      motor_st( pwm_trace );
+
+      if( (enc >= i_TOPSPEED) ) {          // エンコーダによりスピード制御 
+			  motor_f( 0, 0 );
+        motor_r( 0, 0 );
+		 
+      }else{
+        motor_f( 100, 100 );
+        motor_r( 100, 100 );
+      }	
+
+      if(run_mode != 0){
+        if((enc_total - enc_kizyun > WB_hanten_Len[run_mode-1][c_cnt])){//通常トレースに戻る
+    
+          led_out( 0x0 );
+          cnt1 = 0;
+          camera_mode = 0;//通常モード
+          pattern = 11;
+
+          c_cnt++;
+        }
+      }else{
+        if((enc_total - enc_kizyun > 1000){//通常トレースに戻る
+    
+          led_out( 0x0 );
+          cnt1 = 0;
+          camera_mode = 0;//通常モード
+          pattern = 11;
+
+          c_cnt++;
+        }
+      }
+      break;
 
 
  
