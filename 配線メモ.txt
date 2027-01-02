@@ -1,7 +1,8 @@
 カメラ	マイコン
 VCC		５V
 GND		GND
-OUT		A3
+A0		A3
+OUT		未使用
 CLK		D9
 SI		D8
 

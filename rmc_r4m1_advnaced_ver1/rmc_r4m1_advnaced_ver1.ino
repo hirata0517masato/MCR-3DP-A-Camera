@@ -64,7 +64,7 @@ const char *C_TIME = __TIME__;          //                         コンパイ�
 #define 	TSL1401_LineStartNonL 	68		/* カメラで見る範囲(左無視) */
 #define 	TSL1401_LineStopNonL  	87
 
-#define 	TSL1401_TARGET        6000  //明るさの最大値の目標値
+#define 	TSL1401_TARGET        750 //明るさの最大値の目標値
 
 
 //======================================
@@ -171,7 +171,7 @@ volatile int		        tsl1401_Center_lasttime = 64;		/* 前回のラインの重
 volatile int		        tsl1401_Center64 = 0;				/* ラインの重心 */
 volatile int            tsl1401_White;					/* 白の数	*/
 volatile int		        i_Center_offset = 0;
-volatile int		        tsl1401_EXtime = 2000;//us単位　初期値
+volatile int		        tsl1401_EXtime = 1500;//us単位　初期値
 
 //カメラ 走行制御時に使用する用
 volatile int		        camera_mode;				/* 0 = 通常 1 = 坂 2 = 右無視 3 = 左無視	*/
@@ -847,7 +847,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
   }
 
   //走行側で使用するカメラ値の取得　※この割り込み処理中にカメラ値が更新される可能性があるため、現時点の値を保存し使用する
-  if((TSL1401_TARGET - 2000) < tsl1401_Min2){//明るさの最小値が 目標値-2000 より小さいときは異常なので更新しない
+  //if((TSL1401_TARGET - 2000) < tsl1401_Min2){//明るさの最小値が 目標値-2000 より小さいときは異常なので更新しない
 
     Wide_old = Wide;
 
@@ -856,7 +856,7 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
     camera_Max = tsl1401_Max2;
     camera_Min = tsl1401_Min2;
     camera_Ave = tsl1401_Ave;
-  }
+ // }
   //走行側で使用するカメラ値の取得 ここまで
 
 
@@ -884,6 +884,8 @@ void AGTCallback(timer_callback_args_t __attribute((unused)) * p_args)
 #ifdef DEBUG_PRINT
   static int print_cnt = 0;
   print_cnt++;
+
+  //camera_mode = 4;//白黒反転モード
 
   if(print_cnt >= 100 ){//100msに1回printfする
     for(int i = TSL1401_LineStart; i <=TSL1401_LineStop; i+=1)Serial.print(BinarizationData[i]);
@@ -2925,6 +2927,7 @@ void tsl1401(){
  
   switch(camera_mode){
 			case 0://通常モード
+      case 4://白黒反転モード
         ImageCapture(TSL1401_LineStart,TSL1401_LineStop);			//イメージキャプチャー
 	      binarization(TSL1401_LineStart,TSL1401_LineStop); 		//２値化
 	      WhiteLineWide(TSL1401_LineStart,TSL1401_LineStop);		//白ラインの測定
@@ -2963,45 +2966,46 @@ void tsl1401(){
 /* 露光時間調整                                                   */
 /************************************************************************/
 void expose( void ){
-  if(0 && IR_calib_flag == 0){//電源を入れた直後
-    if(TSL1401_TARGET + 1000 < tsl1401_Min2){
+  if(IR_calib_flag == 0){//電源を入れた直後
+    if(TSL1401_TARGET + 10 < tsl1401_Max2){
       tsl1401_EXtime -= 1;
       if(tsl1401_EXtime < 0)tsl1401_EXtime = 0;
 
-    }else if (tsl1401_Min2 < TSL1401_TARGET - 1000){
+    }else if (tsl1401_Max2 < TSL1401_TARGET - 10){
       tsl1401_EXtime += 1;
     }
 
     if(tsl1401_EXtime < 1200)tsl1401_EXtime = 1200;   //1200usより短くしない
-    if(3000 < tsl1401_EXtime)tsl1401_EXtime = 3000; //3000usより長くしない
+    if(2500 < tsl1401_EXtime)tsl1401_EXtime = 2500; //3000usより長くしない
 
   }else{
     if(tsl1401_Wide != 0 && tsl1401_Wide < 40){//前黒、全白ではないとき露光時間を調整する
-      if(TSL1401_TARGET + 1000 < tsl1401_Min2){//かなり明るい
+      if(TSL1401_TARGET + 100 < tsl1401_Max2){//かなり明るい
         tsl1401_EXtime -= 100;
       
-      }else if(TSL1401_TARGET + 500 < tsl1401_Min2){//明るい
+      }else if(TSL1401_TARGET + 50 < tsl1401_Max2){//明るい
         tsl1401_EXtime -= 10;
         
-      }else if(TSL1401_TARGET + 100 < tsl1401_Min2){//少し明るい
+      }else if(TSL1401_TARGET + 10 < tsl1401_Max2){//少し明るい
         tsl1401_EXtime -= 1;
     
-      }else if (tsl1401_Min2 < TSL1401_TARGET - 1000){//かなり暗い
+      }else if (tsl1401_Max2 < TSL1401_TARGET - 100){//かなり暗い
         tsl1401_EXtime += 100;
       
-      }else if (tsl1401_Min2 < TSL1401_TARGET - 500){//暗い
+      }else if (tsl1401_Max2 < TSL1401_TARGET - 50){//暗い
         tsl1401_EXtime += 10;
        
-      }else if (tsl1401_Min2 < TSL1401_TARGET - 100){//少し暗い
+      }else if (tsl1401_Max2 < TSL1401_TARGET - 10){//少し暗い
         tsl1401_EXtime += 1; 
       }
 
       if(tsl1401_EXtime < 1200)tsl1401_EXtime = 1200;   //1200usより短くしない
-      if(3000 < tsl1401_EXtime)tsl1401_EXtime = 3000; //3000usより長くしない
+      if(2500 < tsl1401_EXtime)tsl1401_EXtime = 2500; //3000usより長くしない
 
     }
   }
 }
+
 
  /************************************************************************/
 /* イメージキャプチャ                                                   */
@@ -3027,18 +3031,20 @@ void ImageCapture(int linestart, int linestop){
     //      マイコンの性能が良いので CLK_HIGH と　CLK_LOW　の間に待ち時間が必要  ない場合数回に一回謎の値になる
     do{
 		  ImageData[i] = AD_002 ;
-      for(int cnt = 0; cnt < 10; cnt++)asm("nop");
+      for(int cnt = 0; cnt < 2; cnt++)asm("nop");
     }while(ImageData[i] == 0);
 
 		TSL1401_CLK_LOW;
+    asm("nop");
 	}
 	for(i = TSL1401_LineStart; i < linestart; i++) {		
 		TSL1401_CLK_HIGH;	
     do{
 		  ImageData[i] = AD_002 ;
-      for(int cnt = 0; cnt < 10; cnt++)asm("nop");
+      for(int cnt = 0; cnt < 2; cnt++)asm("nop");
     }while(ImageData[i] == 0);
 		TSL1401_CLK_LOW;
+    asm("nop");
 	}
 	
 	for(i = linestart; i <= linestop; i++) {				
@@ -3047,10 +3053,11 @@ void ImageCapture(int linestart, int linestop){
 
 		do{
 		  ImageData[i] = AD_002 ; 
-      for(int cnt = 0; cnt < 10; cnt++)asm("nop");
+      for(int cnt = 0; cnt < 2; cnt++)asm("nop");
     }while(ImageData[i] == 0);
 
 		TSL1401_CLK_LOW;
+    asm("nop");
 		
 		if(tsl1401_Max2 < ImageData[i]){
 			tsl1401_Max2 = ImageData[i];
@@ -3077,19 +3084,21 @@ void ImageCapture(int linestart, int linestop){
 		TSL1401_CLK_HIGH;
 		do{
 		  ImageData[i] = AD_002 ;
-      for(int cnt = 0; cnt < 10; cnt++)asm("nop");
+      for(int cnt = 0; cnt < 2; cnt++)asm("nop");
     }while(ImageData[i] == 0);
     
 		TSL1401_CLK_LOW;
+    asm("nop");
 	}
 	for(i = TSL1401_LineStop+1; i < 128; i++) {		
 		TSL1401_CLK_HIGH;		
     do{
 		  ImageData[i] = AD_002 ;
-      for(int cnt = 0; cnt < 10; cnt++)asm("nop");
+      for(int cnt = 0; cnt < 2; cnt++)asm("nop");
     }while(ImageData[i] == 0);
 
 		TSL1401_CLK_LOW;
+    asm("nop");
 	}
 	
 	TSL1401_CLK_HIGH;
@@ -3116,14 +3125,14 @@ void binarization(int linestart, int linestop)
 	/* 黒は０　白は１にする */
 	tsl1401_White = 0;					/* 白の数を０にする */
 	
-  if((camera_mode == 0) && (tsl1401_Min2 > 14000) ){
+  if((camera_mode == 0) && (tsl1401_Min2 > 500) ){
     /* 白が一直線のとき */
       tsl1401_White = 127;
       for(i = linestart ; i <= linestop; i++) {
         BinarizationData[i] = 1;
       }
 
-  }else if((tsl1401_Max2 - tsl1401_Min2 > 5000)){ //最大と最小の差があるとき  
+  }else if((tsl1401_Max2 - tsl1401_Min2 > 200)){ //最大と最小の差があるとき  
     for(i = linestart ; i <= linestop; i++) {
 			if( ImageData[i] > tsl1401_Ave ){ //閾値以上
 				tsl1401_White++;			
@@ -3142,6 +3151,21 @@ void binarization(int linestart, int linestop)
         }else{
           BinarizationData[i] = 0;
         }	
+      }
+    }
+
+    if(camera_mode == 4){//白黒反転モードの場合
+      if(tsl1401_White > 20){//白が多いので反転区間
+        tsl1401_White = 0;
+        //白黒反転
+        for(i = linestart ; i <= linestop; i++) {
+          if(BinarizationData[i] == 0){
+            tsl1401_White++;
+            BinarizationData[i] = 1;
+          }else{
+            BinarizationData[i] = 0;
+          }
+        }
       }
     }
 
@@ -3204,7 +3228,7 @@ void WhiteLineWide(int linestart, int linestop)
 	}
 		
 	
-	if(tsl1401_White > 40){//全白にする
+	if((camera_mode == 0) && (tsl1401_White > 40)){//全白にする
 		tsl1401_Wide = 127;tsl1401_Center64 = 64;						/* 白一面 */
 		
 	}else if((tsl1401_White > 3) && ((linestop - linestart) > 4)){//白が少なすぎない && ラインを探す範囲が狭すぎない
